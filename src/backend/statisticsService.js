@@ -1,9 +1,29 @@
-export function formatDuration(seconds) {
-  if (seconds == null) {
-    return "--:--";
+export function normalizeElapsedToMs(value) {
+  if (value == null || Number.isNaN(Number(value))) {
+    return null;
   }
 
-  return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+  const numericValue = Number(value);
+
+  if (numericValue <= 600) {
+    return numericValue * 1000;
+  }
+
+  return numericValue;
+}
+
+export function formatDuration(value) {
+  const elapsedMs = normalizeElapsedToMs(value);
+
+  if (elapsedMs == null) {
+    return "--:--:---";
+  }
+
+  const minutes = Math.floor(elapsedMs / 60000);
+  const seconds = Math.floor((elapsedMs % 60000) / 1000);
+  const milliseconds = elapsedMs % 1000;
+
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}:${String(milliseconds).padStart(3, "0")}`;
 }
 
 export function buildRankingStats(players, matches, sortKey) {

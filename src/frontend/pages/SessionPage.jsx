@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+﻿import React, { useEffect, useMemo, useRef, useState } from "react";
 
-import { GOALS_TO_WIN_MATCH, MAX_MATCH_DURATION_SECONDS, POSITION_ICONS, TEAM_COLORS } from "../../backend/constants.js";
+import { GOALS_TO_WIN_MATCH, MAX_MATCH_DURATION_MS, POSITION_ICONS, TEAM_COLORS } from "../../backend/constants.js";
 import { closeSession, finishCurrentMatch, registerGoalWithAssist } from "../../backend/sessionService.js";
 import { formatDuration } from "../../backend/statisticsService.js";
 import { useAppContext } from "../context/AppContext.jsx";
@@ -17,23 +17,23 @@ export function SessionPage() {
   const intervalRef = useRef(null);
 
   useEffect(() => {
-    setElapsed(0);
+    setElapsed(match?.elapsed ?? 0);
     setRunning(false);
-  }, [match?.id]);
+  }, [match?.id, match?.elapsed]);
 
   useEffect(() => {
-    if (running && elapsed < MAX_MATCH_DURATION_SECONDS) {
+    if (running && elapsed < MAX_MATCH_DURATION_MS) {
       intervalRef.current = setInterval(() => {
         setElapsed((current) => {
-          if (current >= MAX_MATCH_DURATION_SECONDS) {
+          if (current >= MAX_MATCH_DURATION_MS) {
             setRunning(false);
             clearInterval(intervalRef.current);
-            return MAX_MATCH_DURATION_SECONDS;
+            return MAX_MATCH_DURATION_MS;
           }
 
-          return current + 1;
+          return current + 50;
         });
-      }, 1000);
+      }, 50);
     }
 
     return () => clearInterval(intervalRef.current);
@@ -59,7 +59,7 @@ export function SessionPage() {
   const firstTeamColor = TEAM_COLORS[match.teamA.name]?.bg || "#555";
   const secondTeamColor = TEAM_COLORS[match.teamB.name]?.bg || "#777";
 
-  function handleRegisterGoal(teamName, scorerId, assistPlayerId) {
+  function handleRegisterGoal(teamName, scorerId, assistPlayerId = null) {
     const updatedMatch = registerGoalWithAssist(match, teamName, scorerId, assistPlayerId, elapsed);
     const teamScore = updatedMatch.scores[teamName] ?? 0;
 
@@ -113,8 +113,8 @@ export function SessionPage() {
   }
 
   return (
-    <div>
-      <div className="section-title" style={{ marginBottom: 8 }}>Sessao ao Vivo</div>
+    <div className="session-shell">
+      <div className="section-title" style={{ marginBottom: 0 }}>Sessao ao Vivo</div>
 
       <div className="scoreboard">
         {session.teams.map((team) => {
@@ -139,96 +139,86 @@ export function SessionPage() {
         })}
       </div>
 
-      <div className="card" style={{ padding: "12px 10px", marginBottom: 10 }}>
-        <div
-          style={{
-            fontSize: 11,
-            textAlign: "center",
-            color: "var(--text2)",
-            fontWeight: 700,
-            textTransform: "uppercase",
-            letterSpacing: ".6px",
-            marginBottom: 8,
-          }}
-        >
-          Confronto atual · {session.matches.length + 1}a partida
-        </div>
-        <div className="vs-wrap">
-          <div className="vs-side" style={{ background: firstTeamColor }}>
-            <div className="vs-tname">{match.teamA.name}</div>
-            <div className="vs-score">{match.scores[match.teamA.name] || 0}</div>
-            <div className="vs-wlabel">{session.wins[match.teamA.name] || 0} 🏆 na sessao</div>
+      <div className="session-block">
+        <div className="session-subtitle">Confronto atual · {session.matches.length + 1}a partida</div>
+
+        <div className="session-summary">
+          <div className="session-side" style={{ background: firstTeamColor }}>
+            <div className="session-side-name">{match.teamA.name}</div>
+            <div className="session-side-score">{match.scores[match.teamA.name] || 0}</div>
+            <div className="session-side-meta">{session.wins[match.teamA.name] || 0} vitorias na sessao</div>
           </div>
-          <div className="vs-sep">×</div>
-          <div className="vs-side" style={{ background: secondTeamColor }}>
-            <div className="vs-tname">{match.teamB.name}</div>
-            <div className="vs-score">{match.scores[match.teamB.name] || 0}</div>
-            <div className="vs-wlabel">{session.wins[match.teamB.name] || 0} 🏆 na sessao</div>
+          <div className="session-sep">x</div>
+          <div className="session-side" style={{ background: secondTeamColor }}>
+            <div className="session-side-name">{match.teamB.name}</div>
+            <div className="session-side-score">{match.scores[match.teamB.name] || 0}</div>
+            <div className="session-side-meta">{session.wins[match.teamB.name] || 0} vitorias na sessao</div>
           </div>
         </div>
 
-        <div className="timer" style={{ color: elapsed >= MAX_MATCH_DURATION_SECONDS ? "var(--red)" : "var(--accent)", margin: "12px 0 6px" }}>
+        <div className="timer" style={{ color: elapsed >= MAX_MATCH_DURATION_MS ? "var(--red)" : "var(--accent)", margin: "12px 0 4px" }}>
           {formatDuration(elapsed)}
         </div>
-        <div style={{ textAlign: "center", color: "var(--text2)", fontSize: 12, marginBottom: 6 }}>
-          Partida encerra automaticamente com {GOALS_TO_WIN_MATCH} gols.
-        </div>
+        <div className="session-timer-note">Partida encerra automaticamente com {GOALS_TO_WIN_MATCH} gols.</div>
 
-        {elapsed >= MAX_MATCH_DURATION_SECONDS && (
-          <div style={{ color: "var(--red)", textAlign: "center", fontWeight: 600, fontSize: 13, marginBottom: 6 }}>
+        {elapsed >= MAX_MATCH_DURATION_MS && (
+          <div style={{ color: "var(--red)", textAlign: "center", fontWeight: 600, fontSize: 12, marginTop: 6 }}>
             Tempo encerrado
           </div>
         )}
 
-        <div style={{ display: "flex", gap: 8 }}>
-          <button className="btn btn-primary" style={{ flex: 1 }} disabled={elapsed >= MAX_MATCH_DURATION_SECONDS} onClick={() => setRunning((current) => !current)}>
+        <div className="session-actions" style={{ marginTop: 10 }}>
+          <button className="btn btn-primary" disabled={elapsed >= MAX_MATCH_DURATION_MS} onClick={() => setRunning((current) => !current)}>
             {running ? "Pausar" : "Iniciar"}
           </button>
-          <button className="btn btn-outline" style={{ width: "auto", padding: "12px 14px" }} onClick={() => { setRunning(false); setElapsed(0); }}>
+          <button className="btn btn-outline" onClick={() => { setRunning(false); setElapsed(0); }}>
             Reiniciar
           </button>
         </div>
       </div>
 
-      <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-        <button className="btn btn-outline" style={{ fontSize: 13 }} onClick={() => setGoalFlow({})}>
-          Registrar gol com assistencia
+      <div className="session-actions">
+        <button className="btn btn-outline" onClick={() => setGoalFlow({})}>
+          Registrar gol
         </button>
-        <button className="btn btn-outline" style={{ fontSize: 13 }} onClick={() => setShowChampionModal(true)}>
+        <button className="btn btn-outline" onClick={() => setShowChampionModal(true)}>
           Encerrar sessao
         </button>
       </div>
 
       {match.goals.length > 0 && (
-        <div className="card" style={{ padding: "10px 12px", marginBottom: 10 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6, color: "var(--text2)", textTransform: "uppercase", letterSpacing: ".4px" }}>
-            Gols da partida
-          </div>
-          {match.goals.map((goal, index) => {
-            const player = allPlayers.find((candidate) => candidate.id === goal.playerId);
-            const assistPlayer = allPlayers.find((candidate) => candidate.id === goal.assistPlayerId);
+        <div className="session-block">
+          <div className="session-subtitle">Eventos da partida</div>
+          <div className="event-feed">
+            {match.goals.map((goal, index) => {
+              const player = allPlayers.find((candidate) => candidate.id === goal.playerId);
+              const assistPlayer = allPlayers.find((candidate) => candidate.id === goal.assistPlayerId);
 
-            return (
-              <div key={`${goal.playerId}-${goal.time}-${index}`} style={{ display: "flex", gap: 8, fontSize: 13, padding: "4px 0", borderBottom: "1px solid var(--bdr)" }}>
-                <span>⚽</span>
-                <span style={{ flex: 1 }}>
-                  {player?.name}
-                  <span style={{ color: "var(--text2)" }}> · AST {assistPlayer?.name}</span>
-                </span>
-                <span style={{ color: TEAM_COLORS[goal.teamName]?.bg, fontWeight: 700 }}>{goal.teamName}</span>
-                <span style={{ color: "var(--text2)" }}>{formatDuration(goal.time)}</span>
-              </div>
-            );
-          })}
+              return (
+                <div key={`${goal.playerId}-${goal.time}-${index}`} className="event-row">
+                  <span>⚽</span>
+                  <div className="event-main">
+                    <span className="event-title">{player?.name ?? "Jogador"}</span>
+                    <span className="event-meta">
+                      {assistPlayer ? `AST ${assistPlayer.name} · ` : "Sem assistencia · "}
+                      {goal.teamName}
+                    </span>
+                  </div>
+                  <span style={{ color: "var(--text2)" }}>{formatDuration(goal.time)}</span>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 12 }}>
+      <div className="session-subtitle" style={{ marginBottom: 0 }}>Times em campo</div>
+      <div className="live-teams">
         {[match.teamA, match.teamB].map((team) => (
           <div key={team.name} className="team-card">
             <div className="t-hdr" style={{ background: TEAM_COLORS[team.name]?.bg, padding: "8px 10px" }}>
               <span className="t-name" style={{ fontSize: 15 }}>{team.name}</span>
-              <span className="t-pill">{session.wins[team.name] || 0} 🏆</span>
+              <span className="t-pill">{session.wins[team.name] || 0} vitorias</span>
             </div>
             <div className="t-body" style={{ padding: 6 }}>
               {team.players.map((player) => (
@@ -242,10 +232,8 @@ export function SessionPage() {
       </div>
 
       {waitingTeams.length > 0 && (
-        <div style={{ marginBottom: 12 }}>
-          <div style={{ fontSize: 12, color: "var(--text2)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".5px", marginBottom: 8 }}>
-            Aguardando · {waitingTeams.length} time{waitingTeams.length > 1 ? "s" : ""}
-          </div>
+        <div className="session-block">
+          <div className="session-subtitle">Aguardando · {waitingTeams.length} time{waitingTeams.length > 1 ? "s" : ""}</div>
           <div className="queue-strip">
             {waitingTeams.map((teamName, index) => {
               const team = session.teams.find((candidate) => candidate.name === teamName);
@@ -254,7 +242,7 @@ export function SessionPage() {
                 <div key={teamName} className="q-card" style={{ borderColor: TEAM_COLORS[teamName]?.bg }}>
                   <div className="q-pos">{index + 1}o da fila</div>
                   <div className="q-name" style={{ color: TEAM_COLORS[teamName]?.bg }}>{teamName}</div>
-                  <div className="q-wins">{session.wins[teamName] || 0} 🏆</div>
+                  <div className="q-wins">{session.wins[teamName] || 0} vitorias</div>
                   <div style={{ fontSize: 10, color: "var(--text2)" }}>{team?.players.length} jog.</div>
                 </div>
               );
@@ -266,9 +254,7 @@ export function SessionPage() {
       {goalFlow && (
         <div className="overlay" onClick={(event) => event.target === event.currentTarget && setGoalFlow(null)}>
           <div className="modal">
-            <div className="modal-title">
-              {!goalFlow.teamName ? "Escolher artilheiro" : !goalFlow.assistStep ? "Escolher artilheiro" : "Escolher assistencia"}
-            </div>
+            <div className="modal-title">{!goalFlow.teamName ? "Escolher artilheiro" : "Escolher assistencia"}</div>
             {!goalFlow.teamName && [match.teamA, match.teamB].map((team) => (
               <div key={team.name} style={{ marginBottom: 12 }}>
                 <div style={{ fontSize: 13, fontWeight: 700, color: TEAM_COLORS[team.name]?.bg, marginBottom: 6 }}>{team.name}</div>
@@ -287,18 +273,27 @@ export function SessionPage() {
             {goalFlow.teamName && goalFlow.assistStep && (
               <div style={{ marginBottom: 12 }}>
                 <div style={{ fontSize: 13, fontWeight: 700, color: TEAM_COLORS[goalFlow.teamName]?.bg, marginBottom: 6 }}>
-                  Assistencia obrigatoria para {goalFlow.teamName}
+                  Assistencia opcional para {goalFlow.teamName}
                 </div>
-                {(allPlayers.filter((player) => player.teamName === goalFlow.teamName && player.id !== goalFlow.scorerId)).map((player) => (
-                  <button
-                    key={player.id}
-                    className="btn btn-outline"
-                    style={{ marginBottom: 4, justifyContent: "flex-start" }}
-                    onClick={() => handleRegisterGoal(goalFlow.teamName, goalFlow.scorerId, player.id)}
-                  >
-                    {POSITION_ICONS[player.position]} {player.name} · assistencia
-                  </button>
-                ))}
+                <button
+                  className="btn btn-outline"
+                  style={{ marginBottom: 8, justifyContent: "flex-start" }}
+                  onClick={() => handleRegisterGoal(goalFlow.teamName, goalFlow.scorerId, null)}
+                >
+                  Seguir sem assistencia
+                </button>
+                {allPlayers
+                  .filter((player) => player.teamName === goalFlow.teamName && player.id !== goalFlow.scorerId)
+                  .map((player) => (
+                    <button
+                      key={player.id}
+                      className="btn btn-outline"
+                      style={{ marginBottom: 4, justifyContent: "flex-start" }}
+                      onClick={() => handleRegisterGoal(goalFlow.teamName, goalFlow.scorerId, player.id)}
+                    >
+                      {POSITION_ICONS[player.position]} {player.name} · assistencia
+                    </button>
+                  ))}
               </div>
             )}
             <button className="btn btn-outline" onClick={() => setGoalFlow(null)}>Cancelar</button>

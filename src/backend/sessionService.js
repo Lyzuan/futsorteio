@@ -47,14 +47,17 @@ export function registerGoalWithAssist(match, teamName, scorerId, assistPlayerId
     playerId: scorerId,
     teamName,
     time: elapsed,
-    assistPlayerId,
+    assistPlayerId: assistPlayerId ?? null,
   });
-  nextMatch.assists.push({
-    playerId: assistPlayerId,
-    teamName,
-    time: elapsed,
-    goalPlayerId: scorerId,
-  });
+
+  if (assistPlayerId) {
+    nextMatch.assists.push({
+      playerId: assistPlayerId,
+      teamName,
+      time: elapsed,
+      goalPlayerId: scorerId,
+    });
+  }
 
   return nextMatch;
 }
@@ -72,7 +75,8 @@ export function rotateQueue(queue, winner) {
   const [currentFirst, currentSecond, ...waiting] = queue;
 
   if (winner === "Empate") {
-    return [...waiting, currentFirst, currentSecond];
+    const shuffledWaiting = shuffleArray(waiting);
+    return [...shuffledWaiting, currentFirst, currentSecond];
   }
 
   const loser = winner === currentFirst ? currentSecond : currentFirst;

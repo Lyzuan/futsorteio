@@ -28,5 +28,5 @@ export const AVATAR_COLORS = [
   "#84CC16",
 ];
 
-export const MAX_MATCH_DURATION_SECONDS = 600;
+export const MAX_MATCH_DURATION_MS = 10 * 60 * 1000;
 export const GOALS_TO_WIN_MATCH = 2;

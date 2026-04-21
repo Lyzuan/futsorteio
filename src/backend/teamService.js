@@ -1,6 +1,9 @@
 import { TEAM_NAMES } from "./constants.js";
 import { shuffleArray } from "./utils/random.js";
 
+const LEVEL_WEIGHT = 4;
+const POSITION_WEIGHT = 3;
+
 function createEmptyTeams(numTeams) {
   return Array.from({ length: numTeams }, (_, index) => ({
     id: index,
@@ -15,6 +18,57 @@ function recalculateTeamLevel(team) {
     ...team,
     totalLevel: team.players.reduce((sum, player) => sum + player.level, 0),
   };
+}
+
+function countPosition(team, position) {
+  return team.players.filter((player) => player.position === position).length;
+}
+
+function calculateTeamScore(team, player, targetLevelPerTeam, targetPositionPerTeam) {
+  const nextLevel = team.totalLevel + player.level;
+  const nextPositionCount = countPosition(team, player.position) + 1;
+  const positionTarget = targetPositionPerTeam[player.position] ?? 0;
+
+  return (
+    Math.abs(nextLevel - targetLevelPerTeam) * LEVEL_WEIGHT +
+    Math.abs(nextPositionCount - positionTarget) * POSITION_WEIGHT
+  );
+}
+
+function chooseBestTeamIndex(teams, player, playersPerTeam, targetLevelPerTeam, targetPositionPerTeam) {
+  let bestIndex = -1;
+  let bestScore = Infinity;
+
+  teams.forEach((team, index) => {
+    if (team.players.length >= playersPerTeam) {
+      return;
+    }
+
+    const score = calculateTeamScore(team, player, targetLevelPerTeam, targetPositionPerTeam);
+    const bestTeam = bestIndex >= 0 ? teams[bestIndex] : null;
+
+    if (
+      score < bestScore ||
+      (score === bestScore && bestTeam && team.totalLevel < bestTeam.totalLevel) ||
+      (score === bestScore && bestTeam && team.players.length < bestTeam.players.length)
+    ) {
+      bestIndex = index;
+      bestScore = score;
+    }
+  });
+
+  return bestIndex;
+}
+
+function evaluateTeams(teams, targetLevelPerTeam, targetPositionPerTeam) {
+  return teams.reduce((totalPenalty, team) => {
+    const levelPenalty = Math.abs(team.totalLevel - targetLevelPerTeam) * LEVEL_WEIGHT;
+    const positionPenalty = Object.entries(targetPositionPerTeam).reduce((sum, [position, target]) => {
+      return sum + Math.abs(countPosition(team, position) - target) * POSITION_WEIGHT;
+    }, 0);
+
+    return totalPenalty + levelPenalty + positionPenalty;
+  }, 0);
 }
 
 function swapPlayersBetweenTeams(teams, strongerIndex, weakerIndex) {
@@ -53,6 +107,43 @@ function swapPlayersBetweenTeams(teams, strongerIndex, weakerIndex) {
   return nextTeams;
 }
 
+function optimizeTeamComposition(teams, targetLevelPerTeam, targetPositionPerTeam) {
+  let bestTeams = teams;
+  let bestScore = evaluateTeams(teams, targetLevelPerTeam, targetPositionPerTeam);
+
+  for (let leftIndex = 0; leftIndex < teams.length; leftIndex += 1) {
+    for (let rightIndex = leftIndex + 1; rightIndex < teams.length; rightIndex += 1) {
+      const leftTeam = bestTeams[leftIndex];
+      const rightTeam = bestTeams[rightIndex];
+
+      for (let leftPlayerIndex = 0; leftPlayerIndex < leftTeam.players.length; leftPlayerIndex += 1) {
+        for (let rightPlayerIndex = 0; rightPlayerIndex < rightTeam.players.length; rightPlayerIndex += 1) {
+          const nextTeams = [...bestTeams];
+          const nextLeftPlayers = [...leftTeam.players];
+          const nextRightPlayers = [...rightTeam.players];
+
+          [nextLeftPlayers[leftPlayerIndex], nextRightPlayers[rightPlayerIndex]] = [
+            nextRightPlayers[rightPlayerIndex],
+            nextLeftPlayers[leftPlayerIndex],
+          ];
+
+          nextTeams[leftIndex] = recalculateTeamLevel({ ...leftTeam, players: nextLeftPlayers });
+          nextTeams[rightIndex] = recalculateTeamLevel({ ...rightTeam, players: nextRightPlayers });
+
+          const nextScore = evaluateTeams(nextTeams, targetLevelPerTeam, targetPositionPerTeam);
+
+          if (nextScore < bestScore) {
+            bestTeams = nextTeams;
+            bestScore = nextScore;
+          }
+        }
+      }
+    }
+  }
+
+  return bestTeams;
+}
+
 export function balanceTeams(players, numTeams) {
   if (!Array.isArray(players) || players.length === 0 || !Number.isInteger(numTeams) || numTeams < 2) {
     return [];
@@ -64,11 +155,18 @@ export function balanceTeams(players, numTeams) {
 
   const teams = createEmptyTeams(numTeams);
   const sortedPlayers = shuffleArray(players).sort((left, right) => right.level - left.level);
+  const playersPerTeam = players.length / numTeams;
+  const targetLevelPerTeam = players.reduce((sum, player) => sum + player.level, 0) / numTeams;
+  const totalPositions = sortedPlayers.reduce((accumulator, player) => {
+    accumulator[player.position] = (accumulator[player.position] ?? 0) + 1;
+    return accumulator;
+  }, {});
+  const targetPositionPerTeam = Object.fromEntries(
+    Object.entries(totalPositions).map(([position, count]) => [position, count / numTeams]),
+  );
 
-  sortedPlayers.forEach((player, index) => {
-    const roundIndex = Math.floor(index / numTeams);
-    const slotIndex = index % numTeams;
-    const teamIndex = roundIndex % 2 === 0 ? slotIndex : numTeams - 1 - slotIndex;
+  sortedPlayers.forEach((player) => {
+    const teamIndex = chooseBestTeamIndex(teams, player, playersPerTeam, targetLevelPerTeam, targetPositionPerTeam);
     const nextTeam = teams[teamIndex];
 
     nextTeam.players.push(player);
@@ -98,7 +196,7 @@ export function balanceTeams(players, numTeams) {
     balancedTeams = swapPlayersBetweenTeams(balancedTeams, strongerIndex, weakerIndex);
   }
 
-  return balancedTeams;
+  return optimizeTeamComposition(balancedTeams, targetLevelPerTeam, targetPositionPerTeam);
 }
 
 export function drawBalancedTeams(players, numPlayers, numTeams) {

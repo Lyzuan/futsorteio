@@ -1,4 +1,5 @@
 import { STORAGE_KEY } from "./constants.js";
+import { normalizeElapsedToMs } from "./statisticsService.js";
 
 function coerceArray(value) {
   return Array.isArray(value) ? value : [];
@@ -33,9 +34,16 @@ function normalizeMatch(match, index) {
   return {
     ...match,
     id: typeof match.id === "string" ? match.id : `stored-match-${index}`,
-    goals: coerceArray(match.goals),
-    assists: coerceArray(match.assists),
+    goals: coerceArray(match.goals).map((goal) => ({
+      ...goal,
+      time: normalizeElapsedToMs(goal?.time) ?? 0,
+    })),
+    assists: coerceArray(match.assists).map((assist) => ({
+      ...assist,
+      time: normalizeElapsedToMs(assist?.time) ?? 0,
+    })),
     scores: match.scores && typeof match.scores === "object" ? match.scores : {},
+    elapsed: normalizeElapsedToMs(match.elapsed) ?? 0,
   };
 }
 
@@ -54,6 +62,29 @@ function normalizeSessionSummary(summary, index) {
   };
 }
 
+function normalizeSession(session) {
+  if (!session || typeof session !== "object") {
+    return null;
+  }
+
+  const teams = coerceArray(session.teams);
+  const queue = coerceArray(session.queue);
+  const currentMatch = normalizeMatch(session.currentMatch, 0);
+
+  if (teams.length < 2 || queue.length < 2 || !currentMatch) {
+    return null;
+  }
+
+  return {
+    ...session,
+    teams,
+    queue,
+    wins: session.wins && typeof session.wins === "object" ? session.wins : {},
+    matches: coerceArray(session.matches).map(normalizeMatch).filter(Boolean),
+    currentMatch,
+  };
+}
+
 export function loadPersistedState(initialState) {
   if (typeof localStorage === "undefined") {
     return initialState;
@@ -67,9 +98,12 @@ export function loadPersistedState(initialState) {
 
     const parsedState = JSON.parse(rawState);
 
+    const restoredSession = normalizeSession(parsedState?.session);
     const restoredPage =
-      typeof parsedState?.page === "string" && parsedState.page !== "session"
-        ? parsedState.page
+      typeof parsedState?.page === "string"
+        ? parsedState.page === "session" && !restoredSession
+          ? initialState.page
+          : parsedState.page
         : initialState.page;
 
     return {
@@ -80,7 +114,7 @@ export function loadPersistedState(initialState) {
       sessions: coerceArray(parsedState?.sessions).map(normalizeSessionSummary).filter(Boolean),
       page: restoredPage,
       darkMode: Boolean(parsedState?.darkMode),
-      session: null,
+      session: restoredSession,
     };
   } catch {
     return initialState;
@@ -97,7 +131,6 @@ export function persistState(state) {
       STORAGE_KEY,
       JSON.stringify({
         ...state,
-        session: null,
       }),
     );
   } catch {
