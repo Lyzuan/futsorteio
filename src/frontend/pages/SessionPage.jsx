@@ -1,8 +1,9 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from "react";
 
 import { GOALS_TO_WIN_MATCH, MAX_MATCH_DURATION_MS, POSITION_ICONS, TEAM_COLORS } from "../../backend/constants.js";
-import { closeSession, finishCurrentMatch, registerGoalWithAssist } from "../../backend/sessionService.js";
+import { closeSession, createMatch, finishCurrentMatch, registerGoalWithAssist } from "../../backend/sessionService.js";
 import { formatDuration } from "../../backend/statisticsService.js";
+import { TeamCard } from "../components/TeamCard.jsx";
 import { useAppContext } from "../context/AppContext.jsx";
 
 export function SessionPage() {
@@ -13,6 +14,8 @@ export function SessionPage() {
   const [running, setRunning] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [goalFlow, setGoalFlow] = useState(null);
+  const [tieQueueDraw, setTieQueueDraw] = useState(null);
+  const [showTeamsModal, setShowTeamsModal] = useState(false);
   const [showChampionModal, setShowChampionModal] = useState(false);
   const intervalRef = useRef(null);
 
@@ -20,6 +23,10 @@ export function SessionPage() {
     setElapsed(match?.elapsed ?? 0);
     setRunning(false);
   }, [match?.id, match?.elapsed]);
+
+  useEffect(() => {
+    setTieQueueDraw(null);
+  }, [session?.pendingTieQueueDraw?.id]);
 
   useEffect(() => {
     if (running && elapsed < MAX_MATCH_DURATION_MS) {
@@ -50,14 +57,31 @@ export function SessionPage() {
     ];
   }, [match]);
 
+  const sessionRanking = useMemo(() => {
+    if (!session) {
+      return [];
+    }
+
+    return [...session.teams]
+      .map((team) => ({
+        ...team,
+        wins: session.wins?.[team.name] ?? 0,
+      }))
+      .sort((left, right) => right.wins - left.wins || left.name.localeCompare(right.name));
+  }, [session]);
+
   if (!session || !match) {
     return null;
   }
 
-  const waitingTeams = session.queue.slice(2);
-  const playingTeamNames = new Set([match.teamA.name, match.teamB.name]);
   const firstTeamColor = TEAM_COLORS[match.teamA.name]?.bg || "#555";
   const secondTeamColor = TEAM_COLORS[match.teamB.name]?.bg || "#777";
+  const orderedTeams = session.queue
+    .map((teamName) => session.teams.find((team) => team.name === teamName))
+    .filter(Boolean);
+  const pendingTieQueueDraw = session.pendingTieQueueDraw ?? null;
+  const pendingTieOrder = tieQueueDraw?.order ?? null;
+  const isPendingTieQueueDraw = Boolean(pendingTieQueueDraw);
 
   function handleRegisterGoal(teamName, scorerId, assistPlayerId = null) {
     const updatedMatch = registerGoalWithAssist(match, teamName, scorerId, assistPlayerId, elapsed);
@@ -101,6 +125,71 @@ export function SessionPage() {
     setGoalFlow(null);
   }
 
+  function handleFinishMatch(winner, options = {}) {
+    const result = finishCurrentMatch(
+      {
+        ...session,
+        currentMatch: {
+          ...match,
+          elapsed,
+        },
+      },
+      winner,
+      elapsed,
+      options,
+    );
+
+    setRunning(false);
+    setTieQueueDraw(null);
+
+    if (result.finished) {
+      dispatch({
+        type: "END_SESSION",
+        payload: {
+          matches: result.historyMatches,
+          summary: result.summary,
+        },
+      });
+      return;
+    }
+
+    dispatch({ type: "UPDATE_SESSION", payload: result.nextSession });
+  }
+
+  function handleSetTieQueueLeader(teamName) {
+    if (!pendingTieQueueDraw) {
+      return;
+    }
+
+    const otherTeamName = pendingTieQueueDraw.teams.find((candidate) => candidate !== teamName);
+
+    setTieQueueDraw({
+      order: [teamName, otherTeamName].filter(Boolean),
+    });
+  }
+
+  function handleConfirmTieQueueOrder() {
+    if (!pendingTieQueueDraw || !pendingTieOrder) {
+      return;
+    }
+
+    const nextQueue = [...new Set([...session.queue.filter((teamName) => !pendingTieOrder.includes(teamName)), ...pendingTieOrder])];
+
+    dispatch({
+      type: "UPDATE_SESSION",
+      payload: {
+        ...session,
+        queue: nextQueue,
+        currentMatch:
+          match.teamA.name === nextQueue[0] && match.teamB.name === nextQueue[1]
+            ? match
+            : createMatch(session.teams, nextQueue[0], nextQueue[1]),
+        pendingTieQueueDraw: null,
+      },
+    });
+    setTieQueueDraw(null);
+  }
+
   function handleEndSession(champion) {
     setRunning(false);
     dispatch({
@@ -114,51 +203,45 @@ export function SessionPage() {
 
   return (
     <div className="session-shell">
-      <div className="section-title" style={{ marginBottom: 0 }}>Sessao ao Vivo</div>
-
-      <div className="scoreboard">
-        {session.teams.map((team) => {
-          const isPlaying = playingTeamNames.has(team.name);
-
-          return (
-            <div
-              key={team.name}
-              className={`sb-col ${isPlaying ? "playing" : ""}`}
-              style={{
-                borderColor: isPlaying ? TEAM_COLORS[team.name]?.bg : "var(--bdr)",
-                borderTopWidth: 3,
-                borderTopColor: TEAM_COLORS[team.name]?.bg,
-              }}
-            >
-              {isPlaying && <div className="sb-dot" />}
-              <div className="sb-name" style={{ color: TEAM_COLORS[team.name]?.bg }}>{team.name}</div>
-              <div className="sb-wins" style={{ color: TEAM_COLORS[team.name]?.bg }}>{session.wins[team.name] || 0}</div>
-              <div className="sb-lbl">vitorias</div>
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="session-block">
-        <div className="session-subtitle">Confronto atual · {session.matches.length + 1}a partida</div>
+      <div className="match-hero">
+        <div className="match-hero-top">
+          <div>
+            <div className="session-subtitle">Confronto atual</div>
+            <div className="match-round">{session.matches.length + 1}a partida</div>
+          </div>
+          <div className="timer match-timer" style={{ color: elapsed >= MAX_MATCH_DURATION_MS ? "var(--red)" : "var(--accent)" }}>
+            {formatDuration(elapsed)}
+          </div>
+        </div>
 
         <div className="session-summary">
           <div className="session-side" style={{ background: firstTeamColor }}>
             <div className="session-side-name">{match.teamA.name}</div>
             <div className="session-side-score">{match.scores[match.teamA.name] || 0}</div>
-            <div className="session-side-meta">{session.wins[match.teamA.name] || 0} vitorias na sessao</div>
           </div>
           <div className="session-sep">x</div>
           <div className="session-side" style={{ background: secondTeamColor }}>
             <div className="session-side-name">{match.teamB.name}</div>
             <div className="session-side-score">{match.scores[match.teamB.name] || 0}</div>
-            <div className="session-side-meta">{session.wins[match.teamB.name] || 0} vitorias na sessao</div>
           </div>
         </div>
 
-        <div className="timer" style={{ color: elapsed >= MAX_MATCH_DURATION_MS ? "var(--red)" : "var(--accent)", margin: "12px 0 4px" }}>
-          {formatDuration(elapsed)}
+        <div className="match-lineups">
+          {[match.teamA, match.teamB].map((team) => (
+            <div key={team.name} className="match-lineup" style={{ borderColor: TEAM_COLORS[team.name]?.bg }}>
+              <div className="match-lineup-title" style={{ color: TEAM_COLORS[team.name]?.bg }}>{team.name}</div>
+              <div className="match-player-list">
+                {team.players.map((player) => (
+                  <div key={player.id} className="match-player">
+                    <span>{POSITION_ICONS[player.position]}</span>
+                    <span>{player.name}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
+
         <div className="session-timer-note">Partida encerra automaticamente com {GOALS_TO_WIN_MATCH} gols.</div>
 
         {elapsed >= MAX_MATCH_DURATION_MS && (
@@ -167,23 +250,69 @@ export function SessionPage() {
           </div>
         )}
 
-        <div className="session-actions" style={{ marginTop: 10 }}>
-          <button className="btn btn-primary" disabled={elapsed >= MAX_MATCH_DURATION_MS} onClick={() => setRunning((current) => !current)}>
+        <div className="match-control-actions" style={{ marginTop: 10 }}>
+          <button className="btn btn-primary" disabled={elapsed >= MAX_MATCH_DURATION_MS || isPendingTieQueueDraw} onClick={() => setRunning((current) => !current)}>
             {running ? "Pausar" : "Iniciar"}
           </button>
           <button className="btn btn-outline" onClick={() => { setRunning(false); setElapsed(0); }}>
             Reiniciar
           </button>
+          <button className="btn btn-outline" onClick={() => handleFinishMatch("Empate", { deferQueueDraw: true })}>
+            Empate
+          </button>
         </div>
       </div>
 
-      <div className="session-actions">
+      <div className="session-actions session-actions-compact">
         <button className="btn btn-outline" onClick={() => setGoalFlow({})}>
           Registrar gol
+        </button>
+        <button className="btn btn-outline" onClick={() => setShowTeamsModal(true)}>
+          Ver times sorteados
         </button>
         <button className="btn btn-outline" onClick={() => setShowChampionModal(true)}>
           Encerrar sessao
         </button>
+      </div>
+
+      <div className="session-block">
+        <div className="ranking-header">
+          <div>
+            <div className="session-subtitle">Ranking da sessao</div>
+            <div className="ranking-title">Quem esta vencendo o racha</div>
+          </div>
+          <div className="ranking-count">{session.matches.length} partida{session.matches.length === 1 ? "" : "s"}</div>
+        </div>
+        <div className="session-ranking">
+          {sessionRanking.map((team, index) => {
+            const isLeader = index === 0 && team.wins > 0;
+            const isPlaying = team.name === match.teamA.name || team.name === match.teamB.name;
+
+            return (
+              <div
+                key={team.name}
+                className={`session-rank-row ${isLeader ? "leader" : ""}`}
+                style={{ borderColor: isLeader ? TEAM_COLORS[team.name]?.bg : "var(--bdr)" }}
+              >
+                <div className={`rank-num ${index === 0 ? "gold" : index === 1 ? "silver" : index === 2 ? "bronze" : ""}`}>
+                  {index + 1}o
+                </div>
+                <div className="session-rank-main">
+                  <div className="session-rank-name" style={{ color: TEAM_COLORS[team.name]?.bg || "var(--text)" }}>
+                    {team.name}
+                  </div>
+                  <div className="session-rank-meta">
+                    {isPlaying ? "Em campo agora" : "Na fila"} · {team.players.length} jogadores
+                  </div>
+                </div>
+                <div className="session-rank-score">
+                  <strong>{team.wins}</strong>
+                  <span>vitoria{team.wins === 1 ? "" : "s"}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {match.goals.length > 0 && (
@@ -196,9 +325,9 @@ export function SessionPage() {
 
               return (
                 <div key={`${goal.playerId}-${goal.time}-${index}`} className="event-row">
-                  <span>⚽</span>
+                  <span>Gol</span>
                   <div className="event-main">
-                    <span className="event-title">{player?.name ?? "Jogador"}</span>
+                    <span className="event-title">{player?.name ?? "Sem registro"}</span>
                     <span className="event-meta">
                       {assistPlayer ? `AST ${assistPlayer.name} · ` : "Sem assistencia · "}
                       {goal.teamName}
@@ -212,52 +341,20 @@ export function SessionPage() {
         </div>
       )}
 
-      <div className="session-subtitle" style={{ marginBottom: 0 }}>Times em campo</div>
-      <div className="live-teams">
-        {[match.teamA, match.teamB].map((team) => (
-          <div key={team.name} className="team-card">
-            <div className="t-hdr" style={{ background: TEAM_COLORS[team.name]?.bg, padding: "8px 10px" }}>
-              <span className="t-name" style={{ fontSize: 15 }}>{team.name}</span>
-              <span className="t-pill">{session.wins[team.name] || 0} vitorias</span>
-            </div>
-            <div className="t-body" style={{ padding: 6 }}>
-              {team.players.map((player) => (
-                <div key={player.id} style={{ fontSize: 12, padding: "2px 3px" }}>
-                  {POSITION_ICONS[player.position]} {player.name}
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {waitingTeams.length > 0 && (
-        <div className="session-block">
-          <div className="session-subtitle">Aguardando · {waitingTeams.length} time{waitingTeams.length > 1 ? "s" : ""}</div>
-          <div className="queue-strip">
-            {waitingTeams.map((teamName, index) => {
-              const team = session.teams.find((candidate) => candidate.name === teamName);
-
-              return (
-                <div key={teamName} className="q-card" style={{ borderColor: TEAM_COLORS[teamName]?.bg }}>
-                  <div className="q-pos">{index + 1}o da fila</div>
-                  <div className="q-name" style={{ color: TEAM_COLORS[teamName]?.bg }}>{teamName}</div>
-                  <div className="q-wins">{session.wins[teamName] || 0} vitorias</div>
-                  <div style={{ fontSize: 10, color: "var(--text2)" }}>{team?.players.length} jog.</div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
       {goalFlow && (
         <div className="overlay" onClick={(event) => event.target === event.currentTarget && setGoalFlow(null)}>
           <div className="modal">
-            <div className="modal-title">{!goalFlow.teamName ? "Escolher artilheiro" : "Escolher assistencia"}</div>
+            <div className="modal-title">Registrar gol</div>
             {!goalFlow.teamName && [match.teamA, match.teamB].map((team) => (
               <div key={team.name} style={{ marginBottom: 12 }}>
                 <div style={{ fontSize: 13, fontWeight: 700, color: TEAM_COLORS[team.name]?.bg, marginBottom: 6 }}>{team.name}</div>
+                <button
+                  className="btn btn-primary"
+                  style={{ marginBottom: 6, justifyContent: "flex-start", background: TEAM_COLORS[team.name]?.bg }}
+                  onClick={() => handleRegisterGoal(team.name, null, null)}
+                >
+                  Gol para {team.name} sem registro
+                </button>
                 {team.players.map((player) => (
                   <button
                     key={player.id}
@@ -297,6 +394,71 @@ export function SessionPage() {
               </div>
             )}
             <button className="btn btn-outline" onClick={() => setGoalFlow(null)}>Cancelar</button>
+          </div>
+        </div>
+      )}
+
+      {pendingTieQueueDraw && (
+        <div className="overlay">
+          <div className="modal">
+            <div className="modal-title">Empate: ordem da fila</div>
+            <div className="session-subtitle">Definir proximo da fila</div>
+            <div className="tie-draw-teams">
+              {pendingTieQueueDraw.teams.map((teamName) => (
+                <button
+                  key={teamName}
+                  className={`tie-draw-team ${pendingTieOrder?.[0] === teamName ? "selected" : ""}`}
+                  style={{ borderColor: TEAM_COLORS[teamName]?.bg }}
+                  onClick={() => handleSetTieQueueLeader(teamName)}
+                >
+                  <span style={{ color: TEAM_COLORS[teamName]?.bg }}>{teamName}</span>
+                </button>
+              ))}
+            </div>
+
+            {pendingTieOrder ? (
+              <div className="tie-draw-result">
+                <div className="session-subtitle">Ordem dos times que saem</div>
+                <div>
+                  1o da fila: <strong style={{ color: TEAM_COLORS[pendingTieOrder[0]]?.bg }}>{pendingTieOrder[0]}</strong>
+                </div>
+                <div>
+                  2o da fila: <strong style={{ color: TEAM_COLORS[pendingTieOrder[1]]?.bg }}>{pendingTieOrder[1]}</strong>
+                </div>
+              </div>
+            ) : (
+              <div className="alert alert-info" style={{ fontSize: 12 }}>
+                Os jogadores fazem o par ou impar. Selecione aqui quem ficou como proximo da fila.
+              </div>
+            )}
+
+            <div className="modal-actions">
+              <button
+                className="btn btn-success"
+                disabled={!pendingTieOrder}
+                onClick={handleConfirmTieQueueOrder}
+              >
+                Confirmar fila
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showTeamsModal && (
+        <div className="overlay" onClick={(event) => event.target === event.currentTarget && setShowTeamsModal(false)}>
+          <div className="modal">
+            <div className="modal-title">Times sorteados</div>
+            <div className="session-subtitle">Ordem da sessao</div>
+            <div className="drawn-teams-list">
+              {orderedTeams.map((team, index) => (
+                <div key={team.name} className="drawn-team-item">
+                  <div className="drawn-team-order">{index < 2 ? "Em campo" : `${index - 1}o da fila`}</div>
+                  <TeamCard team={team} showPlayers />
+                </div>
+              ))}
+            </div>
+            <button className="btn btn-outline" onClick={() => setShowTeamsModal(false)}>Fechar</button>
           </div>
         </div>
       )}

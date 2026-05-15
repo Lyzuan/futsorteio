@@ -13,6 +13,22 @@ function createEmptyTeams(numTeams) {
   }));
 }
 
+export function calculateTeamCapacities(numPlayers, numTeams) {
+  if (!Number.isInteger(numPlayers) || !Number.isInteger(numTeams) || numPlayers <= 0 || numTeams <= 0) {
+    return [];
+  }
+
+  const fullTeamSize = Math.ceil(numPlayers / numTeams);
+  let remainingPlayers = numPlayers;
+
+  return Array.from({ length: numTeams }, (_, index) => {
+    const remainingTeams = numTeams - index;
+    const capacity = remainingTeams === 1 ? remainingPlayers : Math.min(fullTeamSize, remainingPlayers);
+    remainingPlayers -= capacity;
+    return capacity;
+  });
+}
+
 function recalculateTeamLevel(team) {
   return {
     ...team,
@@ -35,12 +51,12 @@ function calculateTeamScore(team, player, targetLevelPerTeam, targetPositionPerT
   );
 }
 
-function chooseBestTeamIndex(teams, player, playersPerTeam, targetLevelPerTeam, targetPositionPerTeam) {
+function chooseBestTeamIndex(teams, player, teamCapacities, targetLevelPerTeam, targetPositionPerTeam) {
   let bestIndex = -1;
   let bestScore = Infinity;
 
   teams.forEach((team, index) => {
-    if (team.players.length >= playersPerTeam) {
+    if (team.players.length >= teamCapacities[index]) {
       return;
     }
 
@@ -149,13 +165,13 @@ export function balanceTeams(players, numTeams) {
     return [];
   }
 
-  if (players.length % numTeams !== 0) {
+  if (players.length < numTeams) {
     return [];
   }
 
   const teams = createEmptyTeams(numTeams);
   const sortedPlayers = shuffleArray(players).sort((left, right) => right.level - left.level);
-  const playersPerTeam = players.length / numTeams;
+  const teamCapacities = calculateTeamCapacities(players.length, numTeams);
   const targetLevelPerTeam = players.reduce((sum, player) => sum + player.level, 0) / numTeams;
   const totalPositions = sortedPlayers.reduce((accumulator, player) => {
     accumulator[player.position] = (accumulator[player.position] ?? 0) + 1;
@@ -166,7 +182,11 @@ export function balanceTeams(players, numTeams) {
   );
 
   sortedPlayers.forEach((player) => {
-    const teamIndex = chooseBestTeamIndex(teams, player, playersPerTeam, targetLevelPerTeam, targetPositionPerTeam);
+    const teamIndex = chooseBestTeamIndex(teams, player, teamCapacities, targetLevelPerTeam, targetPositionPerTeam);
+    if (teamIndex < 0) {
+      return;
+    }
+
     const nextTeam = teams[teamIndex];
 
     nextTeam.players.push(player);

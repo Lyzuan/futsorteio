@@ -1,4 +1,4 @@
-import { createId, shuffleArray } from "./utils/random.js";
+import { createId } from "./utils/random.js";
 
 export function createMatch(teams, firstTeamName, secondTeamName) {
   const teamA = teams.find((team) => team.name === firstTeamName) ?? null;
@@ -20,8 +20,18 @@ export function createMatch(teams, firstTeamName, secondTeamName) {
   };
 }
 
+function uniqueTeamNames(teamNames) {
+  return [...new Set(teamNames.filter(Boolean))];
+}
+
+function alignQueueWithCurrentMatch(queue, match) {
+  const currentTeamNames = [match?.teamA?.name, match?.teamB?.name].filter(Boolean);
+  const waitingTeamNames = queue.filter((teamName) => !currentTeamNames.includes(teamName));
+  return uniqueTeamNames([...currentTeamNames, ...waitingTeamNames]);
+}
+
 export function createSession(teams) {
-  const queue = shuffleArray(teams.map((team) => team.name));
+  const queue = uniqueTeamNames(teams.map((team) => team.name));
 
   return {
     id: createId("session"),
@@ -31,15 +41,16 @@ export function createSession(teams) {
     wins: teams.reduce((accumulator, team) => ({ ...accumulator, [team.name]: 0 }), {}),
     currentMatch: createMatch(teams, queue[0], queue[1]),
     matches: [],
+    pendingTieQueueDraw: null,
   };
 }
 
 export function registerGoalWithAssist(match, teamName, scorerId, assistPlayerId, elapsed) {
   const nextMatch = {
     ...match,
-    goals: [...match.goals],
-    assists: [...match.assists],
-    scores: { ...match.scores },
+    goals: [...(match.goals ?? [])],
+    assists: [...(match.assists ?? [])],
+    scores: { ...(match.scores ?? {}) },
   };
 
   nextMatch.scores[teamName] = (nextMatch.scores[teamName] ?? 0) + 1;
@@ -71,16 +82,25 @@ export function buildFinishedMatch(match, winner, elapsed) {
   };
 }
 
-export function rotateQueue(queue, winner) {
-  const [currentFirst, currentSecond, ...waiting] = queue;
+export function rotateQueue(queue, winner, drawQueueOrder = []) {
+  const [currentFirst, currentSecond, ...waiting] = uniqueTeamNames(queue);
 
   if (winner === "Empate") {
-    const shuffledWaiting = shuffleArray(waiting);
-    return [...shuffledWaiting, currentFirst, currentSecond];
+    const outgoingTeams = [currentFirst, currentSecond];
+    const orderedOutgoingTeams =
+      drawQueueOrder.length === 2 && drawQueueOrder.every((teamName) => outgoingTeams.includes(teamName))
+        ? drawQueueOrder
+        : outgoingTeams;
+
+    if (waiting.length >= 2) {
+      return uniqueTeamNames([waiting[0], waiting[1], ...waiting.slice(2), ...orderedOutgoingTeams]);
+    }
+
+    return waiting.length === 1 ? uniqueTeamNames([waiting[0], ...orderedOutgoingTeams]) : uniqueTeamNames(queue);
   }
 
   const loser = winner === currentFirst ? currentSecond : currentFirst;
-  return waiting.length > 0 ? [winner, waiting[0], ...waiting.slice(1), loser] : [winner, loser];
+  return waiting.length > 0 ? uniqueTeamNames([winner, waiting[0], ...waiting.slice(1), loser]) : uniqueTeamNames([winner, loser]);
 }
 
 export function closeSession(session, champion, reason = "manual") {
@@ -101,15 +121,17 @@ export function closeSession(session, champion, reason = "manual") {
   };
 }
 
-export function finishCurrentMatch(session, winner, elapsed) {
+export function finishCurrentMatch(session, winner, elapsed, options = {}) {
   const finishedMatch = buildFinishedMatch(session.currentMatch, winner, elapsed);
+  const activeQueue = alignQueueWithCurrentMatch(session.queue, session.currentMatch);
+  const [currentFirst, currentSecond] = activeQueue;
 
   const wins = { ...session.wins };
   if (winner !== "Empate") {
     wins[winner] = (wins[winner] ?? 0) + 1;
   }
 
-  const nextQueue = rotateQueue(session.queue, winner);
+  const nextQueue = rotateQueue(activeQueue, winner, options.drawQueueOrder);
   const matches = [...session.matches, finishedMatch];
 
   if (nextQueue.length < 2) {
@@ -128,6 +150,13 @@ export function finishCurrentMatch(session, winner, elapsed) {
       wins,
       matches,
       currentMatch: createMatch(session.teams, nextQueue[0], nextQueue[1]),
+      pendingTieQueueDraw:
+        winner === "Empate" && options.deferQueueDraw
+          ? {
+              id: createId("tie-queue-draw"),
+              teams: [currentFirst, currentSecond],
+            }
+          : null,
     },
   };
 }

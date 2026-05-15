@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 
 import { AVATAR_COLORS, POSITION_ICONS } from "../../backend/constants.js";
 import { createSession } from "../../backend/sessionService.js";
-import { drawBalancedTeams } from "../../backend/teamService.js";
+import { calculateTeamCapacities, drawBalancedTeams } from "../../backend/teamService.js";
 import { TeamCard } from "../components/TeamCard.jsx";
 import { useAppContext } from "../context/AppContext.jsx";
 
@@ -25,7 +25,7 @@ export function DrawPage() {
   );
 
   function isValidPlayerCount(count) {
-    return count % numTeams === 0 && count >= numTeams * 2;
+    return count >= numTeams;
   }
 
   const validCounts = useMemo(
@@ -33,6 +33,13 @@ export function DrawPage() {
       Array.from({ length: Math.min(presentPlayers.length, 24) }, (_, index) => index + 1).filter(isValidPlayerCount),
     [presentPlayers.length, numTeams],
   );
+
+  const teamCapacities = useMemo(
+    () => calculateTeamCapacities(numPlayers, numTeams),
+    [numPlayers, numTeams],
+  );
+
+  const hasIncompleteLastTeam = teamCapacities.length > 1 && teamCapacities[teamCapacities.length - 1] < teamCapacities[0];
 
   useEffect(() => {
     if (validCounts.length > 0 && !isValidPlayerCount(numPlayers)) {
@@ -160,7 +167,14 @@ export function DrawPage() {
 
           {numPlayers > 0 && (
             <div className="alert alert-info">
-              {numPlayers} jogadores → {numTeams} times de {numPlayers / numTeams} por time
+              {numPlayers} jogadores em {numTeams} times:{" "}
+              {teamCapacities.map((capacity, index) => `Time ${index + 1} com ${capacity}`).join(", ")}
+            </div>
+          )}
+
+          {hasIncompleteLastTeam && (
+            <div className="alert alert-warn">
+              O ultimo time fica menor e pode ser completado por jogadores durante o racha.
             </div>
           )}
         </div>

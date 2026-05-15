@@ -66,10 +66,9 @@ export function buildTopScorers(match) {
   return Object.entries(
     (match.goals ?? []).reduce((accumulator, goal) => {
       const player = matchTeams.flatMap((team) => team.players).find((candidate) => candidate.id === goal.playerId);
+      const scorerName = player?.name ?? "Sem registro";
 
-      if (player) {
-        accumulator[player.name] = (accumulator[player.name] ?? 0) + 1;
-      }
+      accumulator[scorerName] = (accumulator[scorerName] ?? 0) + 1;
 
       return accumulator;
     }, {}),

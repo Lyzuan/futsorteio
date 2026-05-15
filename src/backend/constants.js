@@ -1,12 +1,12 @@
 export const STORAGE_KEY = "fut_v6";
 
-export const TEAM_NAMES = ["Azul", "Vermelho", "Verde", "Amarelo"];
+export const TEAM_NAMES = ["Time 1", "Time 2", "Time 3", "Time 4"];
 
 export const TEAM_COLORS = {
-  Azul: { bg: "#1565C0", text: "#0D47A1" },
-  Vermelho: { bg: "#C62828", text: "#B71C1C" },
-  Verde: { bg: "#2E7D32", text: "#1B5E20" },
-  Amarelo: { bg: "#E65100", text: "#BF360C" },
+  "Time 1": { bg: "#1565C0", text: "#0D47A1" },
+  "Time 2": { bg: "#C62828", text: "#B71C1C" },
+  "Time 3": { bg: "#2E7D32", text: "#1B5E20" },
+  "Time 4": { bg: "#E65100", text: "#BF360C" },
 };
 
 export const POSITIONS = ["Zagueiro", "Meia", "Atacante"];
